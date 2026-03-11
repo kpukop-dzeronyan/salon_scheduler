@@ -1084,26 +1084,40 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  Stream<List<StaffColumn>> watchStaffColumnsForDate({
-    required String salonId,
-    required DateTime date,
-  }) {
-    // Show a staff column only inside its active window for the requested day.
-    // This keeps the schedule grid clean even if many employees have come and gone.
-    final d = dateOnly(date);
+Stream<List<StaffColumn>> watchStaffColumnsForDate({
+  required String salonId,
+  required DateTime date,
+}) {
+  final d = dateOnly(date);
 
-    final q = select(staffColumns)
-      ..where((t) =>
+  final activeQ = (select(staffColumns)
+    ..where(
+      (t) =>
           t.salonId.equals(salonId) &
           t.activeFrom.isSmallerOrEqualValue(d) &
-          (t.activeTo.isNull() | t.activeTo.isBiggerOrEqualValue(d)))
-      ..orderBy([
-        (t) => OrderingTerm(expression: t.orderIndex),
-        (t) => OrderingTerm(expression: t.displayName),
-      ]);
+          (t.activeTo.isNull() | t.activeTo.isBiggerOrEqualValue(d)),
+    )
+    ..orderBy([
+      (t) => OrderingTerm(expression: t.orderIndex),
+      (t) => OrderingTerm(expression: t.displayName),
+    ]));
 
-    return q.watch();
-  }
+  final allQ = (select(staffColumns)
+    ..where((t) => t.salonId.equals(salonId))
+    ..orderBy([
+      (t) => OrderingTerm(expression: t.orderIndex),
+      (t) => OrderingTerm(expression: t.displayName),
+    ]));
+
+  return activeQ.watch().asyncMap((activeRows) async {
+    if (activeRows.isNotEmpty) return activeRows;
+
+    // Fallback for legacy / migrated data:
+    // if no columns are active for the requested historical date,
+    // return all salon columns so the old day grid is still visible.
+    return allQ.get();
+  });
+}
 
   /// Reorders staff columns (and therefore user columns) within a salon.
   /// This affects the grid and also the Users screen ordering.
