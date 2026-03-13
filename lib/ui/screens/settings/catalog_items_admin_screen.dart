@@ -22,6 +22,7 @@ class CatalogItemsAdminScreen extends StatefulWidget {
 
 class _CatalogItemsAdminScreenState extends State<CatalogItemsAdminScreen> {
   String? _profession; // filter (profession name)
+  String? _categoryFilter = ''; // default = without category
   bool _showInactive = false;
 
   String get _title => widget.type == 'service' ? 'Услуги' : 'Продукти';
@@ -63,20 +64,75 @@ class _CatalogItemsAdminScreenState extends State<CatalogItemsAdminScreen> {
                 });
               }
 
-              return DropdownButtonFormField<String>(
-                value: _profession,
-                decoration: const InputDecoration(
-                  labelText: 'Професия',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: profs
-                    .map((p) => DropdownMenuItem<String>(
-                          value: p.value,
-                          child: Text(p.value),
-                        ))
-                    .toList(),
-                onChanged: (v) => setState(() => _profession = v),
+              return Column(
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: _profession,
+                    decoration: const InputDecoration(
+                      labelText: 'Професия',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: profs
+                        .map((p) => DropdownMenuItem<String>(
+                              value: p.value,
+                              child: Text(p.value),
+                            ))
+                        .toList(),
+                    onChanged: (v) => setState(() {
+                      _profession = v;
+                      _categoryFilter = null;
+                    }),
+                  ),
+                  if (widget.type == 'service' && _profession != null) ...[
+                    const SizedBox(height: 8),
+                    StreamBuilder<List<CatalogItem>>(
+                      stream: widget.db.watchCatalogAdmin(
+                        salonId: salonId,
+                        type: widget.type,
+                        profession: _profession!,
+                        activeOnly: false,
+                      ),
+                      builder: (context, catSnap) {
+                        final allItems = catSnap.data ?? const <CatalogItem>[];
+                        final categories = allItems
+                            .map((e) => e.category.trim())
+                            .where((c) => c.isNotEmpty)
+                            .toSet()
+                            .toList()
+                          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+                        final hasUncategorized = allItems.any((e) => e.category.trim().isEmpty);
+                        final validValues = <String?>{'', ...categories};
+                        final currentValue = validValues.contains(_categoryFilter) ? _categoryFilter : '';
+
+                        final items = <DropdownMenuItem<String?>>[
+                          const DropdownMenuItem<String?>(
+                            value: '',
+                            child: Text('Без категория'),
+                          ),
+                          ...categories.map(
+                            (c) => DropdownMenuItem<String?>(
+                              value: c,
+                              child: Text(c),
+                            ),
+                          ),
+                        ];
+
+                        return DropdownButtonFormField<String?>(
+                          value: currentValue,
+                          decoration: const InputDecoration(
+                            labelText: 'Категория',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: items,
+                          onChanged: (v) => setState(() => _categoryFilter = v),
+                        );
+                      },
+                    ),
+                  ],
+                ],
               );
             },
           ),
@@ -124,7 +180,8 @@ class _CatalogItemsAdminScreenState extends State<CatalogItemsAdminScreen> {
               activeOnly: !_showInactive,
             ),
             builder: (context, snap) {
-              final items = snap.data ?? const <CatalogItem>[];
+              final allItems = snap.data ?? const <CatalogItem>[];
+              final items = allItems.where((e) => (e.category.trim().isEmpty ? '' : e.category.trim()) == (_categoryFilter ?? '')).toList();
               if (items.isEmpty) {
                 return const Padding(
                   padding: EdgeInsets.symmetric(vertical: 24),
@@ -137,7 +194,7 @@ class _CatalogItemsAdminScreenState extends State<CatalogItemsAdminScreen> {
                   for (var i = 0; i < items.length; i++)
                     _CatalogItemTile(
                       item: items[i],
-                      showCategory: false,
+                      showCategory: widget.type == 'service',
                       onTap: () => _openEditor(context, salonId: salonId, existing: items[i]),
                       onEditVariants: (items[i].type == 'product_category')
                           ? () {
@@ -196,10 +253,28 @@ class _CatalogItemsAdminScreenState extends State<CatalogItemsAdminScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _CatalogItemEditorSheet(
-        type: widget.type,
-        profession: _profession!,
-        existing: existing,
+      builder: (_) => StreamBuilder<List<CatalogItem>>(
+        stream: widget.db.watchCatalogAdmin(
+          salonId: salonId,
+          type: widget.type,
+          profession: _profession!,
+          activeOnly: false,
+        ),
+        builder: (context, snap) {
+          final existingCategories = (snap.data ?? const <CatalogItem>[])
+              .map((e) => e.category.trim())
+              .where((c) => c.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+          return _CatalogItemEditorSheet(
+            type: widget.type,
+            profession: _profession!,
+            existing: existing,
+            existingCategories: existingCategories,
+          );
+        },
       ),
     );
 
@@ -307,11 +382,13 @@ class _CatalogItemEditorSheet extends StatefulWidget {
   final String type;
   final String profession;
   final CatalogItem? existing;
+  final List<String> existingCategories;
 
   const _CatalogItemEditorSheet({
     required this.type,
     required this.profession,
     this.existing,
+    this.existingCategories = const [],
   });
 
   @override
@@ -319,11 +396,15 @@ class _CatalogItemEditorSheet extends StatefulWidget {
 }
 
 class _CatalogItemEditorSheetState extends State<_CatalogItemEditorSheet> {
+  static const String _newCategoryValue = '__new_category__';
+
   late final TextEditingController _name;
   late final TextEditingController _cat;
   late final TextEditingController _price;
   bool _active = true;
   bool _isCategoryProduct = false;
+  String? _selectedCategoryValue;
+  bool _isNewCategory = false;
 
   @override
   void initState() {
@@ -334,6 +415,18 @@ class _CatalogItemEditorSheetState extends State<_CatalogItemEditorSheet> {
     _price = TextEditingController(text: e?.defaultPrice?.toStringAsFixed(2) ?? '');
     _active = e?.isActive ?? true;
     _isCategoryProduct = (widget.type == 'product') && (e?.type == 'product_category');
+
+    final existingCat = (e?.category ?? '').trim();
+    if (widget.type == 'service') {
+      if (existingCat.isEmpty) {
+        _selectedCategoryValue = '';
+      } else if (widget.existingCategories.contains(existingCat)) {
+        _selectedCategoryValue = existingCat;
+      } else {
+        _selectedCategoryValue = _newCategoryValue;
+        _isNewCategory = true;
+      }
+    }
   }
 
   @override
@@ -358,6 +451,51 @@ class _CatalogItemEditorSheetState extends State<_CatalogItemEditorSheet> {
             controller: _name,
             decoration: const InputDecoration(labelText: 'Име', border: OutlineInputBorder()),
           ),
+          if (widget.type == 'service') ...[
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              value: _selectedCategoryValue,
+              decoration: const InputDecoration(
+                labelText: 'Категория',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem<String>(
+                  value: '',
+                  child: Text('Без категория'),
+                ),
+                ...widget.existingCategories.map(
+                  (c) => DropdownMenuItem<String>(
+                    value: c,
+                    child: Text(c),
+                  ),
+                ),
+                const DropdownMenuItem<String>(
+                  value: _newCategoryValue,
+                  child: Text('Нова категория...'),
+                ),
+              ],
+              onChanged: (v) {
+                setState(() {
+                  _selectedCategoryValue = v ?? '';
+                  _isNewCategory = _selectedCategoryValue == _newCategoryValue;
+                  if (!_isNewCategory) {
+                    _cat.text = _selectedCategoryValue ?? '';
+                  }
+                });
+              },
+            ),
+            if (_isNewCategory) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _cat,
+                decoration: const InputDecoration(
+                  labelText: 'Нова категория',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ],
           const SizedBox(height: 10),
           if (widget.type == 'product') ...[
             SwitchListTile(
@@ -393,7 +531,9 @@ class _CatalogItemEditorSheetState extends State<_CatalogItemEditorSheet> {
             child: FilledButton(
               onPressed: () {
                 final name = _name.text.trim();
-                final cat = _cat.text.trim();
+                final cat = widget.type == 'service'
+                    ? (_isNewCategory ? _cat.text.trim() : ((_selectedCategoryValue ?? '').trim()))
+                    : _cat.text.trim();
                 if (name.isEmpty) {
                   Navigator.of(context).pop();
                   return;

@@ -270,84 +270,126 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
 							  builder: (context, snap) {
 								final items = snap.data ?? const <CatalogItem>[];
 								if (items.isEmpty) return const Center(child: Text('Няма позиции'));
-								return ListView.separated(
-								  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-								  itemCount: items.length,
-								  separatorBuilder: (_, __) => const SizedBox(height: 8),
-								  itemBuilder: (context, i) {
-									final it = items[i];
-									final selected = tab == 0 ? selectedServiceIds.contains(it.id) : selectedProductIds.contains(it.id);
-									final variant = selectedProductVariant[it.id];
+								if (type == 'service') {
+                                  final Map<String, List<CatalogItem>> byCategory = {};
+                                  final List<CatalogItem> rootServices = [];
 
-									Future<void> toggleSelected({required bool next}) async {
-									  if (tab == 0) {
-										setState(() {
-										  next ? selectedServiceIds.add(it.id) : selectedServiceIds.remove(it.id);
-										});
-										await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
-										return;
-									  }
+                                  for (final it in items) {
+                                    final cat = it.category.trim();
+                                    if (cat.isEmpty) {
+                                      rootServices.add(it);
+                                    } else {
+                                      byCategory.putIfAbsent(cat, () => <CatalogItem>[]).add(it);
+                                    }
+                                  }
 
-									  if (it.type == 'product_category') {
-										if (next) {
-										  await _pickVariantAndSelect(it, presetEnabled: presetEnabled);
-										} else {
-										  setState(() {
-											selectedProductIds.remove(it.id);
-											selectedProductVariant.remove(it.id);
-										  });
-										  await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
-										}
-										return;
-									  }
+                                  final sortedCategories = byCategory.keys.toList()
+                                    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
 
-									  setState(() {
-										next ? selectedProductIds.add(it.id) : selectedProductIds.remove(it.id);
-										selectedProductVariant.remove(it.id);
-									  });
-									  await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
-									}
-
-									return InkWell(
-									  onTap: () async => toggleSelected(next: !selected),
-									  child: Container(
-										padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-										constraints: const BoxConstraints(minHeight: 44),
-										decoration: BoxDecoration(
-										  color: selected
-											  ? (tab == 0 ? const Color(0xFF2D38FE) : const Color(0xFFFAC11A))
-											  : const Color(0xFF6E757D),
-										  borderRadius: BorderRadius.circular(10),
-										),
-										child: Row(
-										  children: [
-											Expanded(
-											  child: Column(
-												crossAxisAlignment: CrossAxisAlignment.start,
+                                  return ListView(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    children: [
+                                      for (final cat in sortedCategories) ...[
+										Container(
+											  margin: const EdgeInsets.only(bottom: 6),
+											  decoration: BoxDecoration(
+												color: const Color(0xFF444B53),
+												borderRadius: BorderRadius.circular(2),
+											  ),
+											  child: ExpansionTile(
+												title: Text(
+												  cat,
+												  style: const TextStyle(
+													color: Colors.white,
+													fontWeight: FontWeight.w600,
+												  ),
+												),
+												initiallyExpanded: false,
+												iconColor: Colors.white70,
+												collapsedIconColor: Colors.white70,
 												children: [
-												  Text(it.name, style: const TextStyle(color: Colors.white)),
-												  if (it.type == 'product_category')
-													Text(
-													  variant == null ? 'Избери номер/код…' : '№ $variant',
-													  style: const TextStyle(color: Colors.white70, fontSize: 12),
-													),
-												],
+                                            for (final it in byCategory[cat]!) ...[
+                                              Padding(
+                                                padding: const EdgeInsets.only(left: 8, right: 8, bottom: 8),
+                                                child: Builder(
+                                                  builder: (context) {
+                                                    final selected = selectedServiceIds.contains(it.id);
+                                                    final variant = selectedProductVariant[it.id];
+
+                                                    Future<void> toggleSelected({required bool next}) async {
+                                                      setState(() {
+                                                        next ? selectedServiceIds.add(it.id) : selectedServiceIds.remove(it.id);
+                                                      });
+                                                      await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
+                                                    }
+
+                                                    return _buildItemTile(it, selected, variant, presetEnabled, tab, toggleSelected);
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ],
 											  ),
 											),
-											Checkbox(
-											  value: selected,
-											  visualDensity: VisualDensity.compact,
-											  onChanged: (v) async {
-												if (v == null) return;
-												await toggleSelected(next: v);
-											  },
-											),
-										  ],
-										),
-									  ),
-									);
-								  },
-								);
+                                        const SizedBox(height: 8),
+                                      ],
+                                      for (final it in rootServices) ...[
+                                        Builder(
+                                          builder: (context) {
+                                            final selected = selectedServiceIds.contains(it.id);
+                                            final variant = selectedProductVariant[it.id];
+
+                                            Future<void> toggleSelected({required bool next}) async {
+                                              setState(() {
+                                                next ? selectedServiceIds.add(it.id) : selectedServiceIds.remove(it.id);
+                                              });
+                                              await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
+                                            }
+
+                                            return Padding(
+                                              padding: const EdgeInsets.only(bottom: 8),
+                                              child: _buildItemTile(it, selected, variant, presetEnabled, tab, toggleSelected),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                                }
+
+                                return ListView.separated(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (context, i) {
+                                    final it = items[i];
+                                    final selected = selectedProductIds.contains(it.id);
+                                    final variant = selectedProductVariant[it.id];
+
+                                    Future<void> toggleSelected({required bool next}) async {
+                                      if (it.type == 'product_category') {
+                                        if (next) {
+                                          await _pickVariantAndSelect(it, presetEnabled: presetEnabled);
+                                        } else {
+                                          setState(() {
+                                            selectedProductIds.remove(it.id);
+                                            selectedProductVariant.remove(it.id);
+                                          });
+                                          await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
+                                        }
+                                        return;
+                                      }
+
+                                      setState(() {
+                                        next ? selectedProductIds.add(it.id) : selectedProductIds.remove(it.id);
+                                        selectedProductVariant.remove(it.id);
+                                      });
+                                      await _recalcPresetTotalsIfEnabled(enabled: presetEnabled);
+                                    }
+
+                                    return _buildItemTile(it, selected, variant, presetEnabled, tab, toggleSelected);
+                                  },
+                                );
 							  },
 							);
 						  },
@@ -540,6 +582,55 @@ class _EntryEditorSheetState extends State<EntryEditorSheet> {
     Navigator.of(context).pop();
   }
 }
+
+
+  Widget _buildItemTile(
+    CatalogItem it,
+    bool selected,
+    String? variant,
+    bool presetEnabled,
+    int tab,
+    Future<void> Function({required bool next}) toggleSelected,
+  ) {
+    return InkWell(
+      onTap: () async => toggleSelected(next: !selected),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: const BoxConstraints(minHeight: 44),
+        decoration: BoxDecoration(
+          color: selected
+              ? (tab == 0 ? const Color(0xFF2D38FE) : const Color(0xFFFAC11A))
+              : const Color(0xFF6E757D),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(it.name, style: const TextStyle(color: Colors.white)),
+                  if (it.type == 'product_category')
+                    Text(
+                      variant == null ? 'Избери номер/код…' : '№ $variant',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                ],
+              ),
+            ),
+            Checkbox(
+              value: selected,
+              visualDensity: VisualDensity.compact,
+              onChanged: (v) async {
+                if (v == null) return;
+                await toggleSelected(next: v);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
 String _fmtMinute(int m) {
   final h = m ~/ 60;
